@@ -154,6 +154,7 @@ private struct FinishedRow: View {
     @EnvironmentObject private var queue: Queue
     @EnvironmentObject private var models: ModelStore
     @State private var comparing = false
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         HStack(spacing: 12) {
@@ -164,6 +165,8 @@ private struct FinishedRow: View {
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
+            Button("Preview") { openWindow(id: "preview", value: book.audio) }
+                .help("Read the captions and index, and play from any line")
             Menu("Index") {
                 Section("Find chapters and scenes with") {
                     ForEach(models.models) { model in
@@ -174,7 +177,7 @@ private struct FinishedRow: View {
                     }
                 }
                 Divider()
-                Button("View and Compare…") { comparing = true }
+                Button("Compare Indexes…") { comparing = true }
                     .disabled(book.index == nil)
                 SettingsLink { Text("Change Models…") }
             }

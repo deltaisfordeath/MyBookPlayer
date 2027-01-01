@@ -17,6 +17,16 @@ final class Captions: Sendable {
         self.searchable = cues.map { Captions.normalize($0.text) }
     }
 
+    /// Joins the captions of several files, moving each one to where its file starts.
+    convenience init(joining files: [(captions: Captions, start: Double)]) {
+        let moved = files.flatMap { file in
+            file.captions.cues.map { (start: $0.start + file.start, end: $0.end + file.start, text: $0.text) }
+        }
+        self.init(cues: moved.enumerated().map {
+            Cue(id: $0.offset, start: $0.element.start, end: $0.element.end, text: $0.element.text)
+        })
+    }
+
     /// Reads .srt and .vtt text.
     convenience init(fileText: String) {
         let lines = fileText

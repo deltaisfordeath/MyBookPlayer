@@ -38,11 +38,15 @@ Drop in an audio file, or a folder of tracks. A folder becomes one book with a c
 
 The results go in **My Place Books** in your home folder: an `.m4b` audio file and an `.srt` caption file with the same name. Keep the names matching.
 
+### Check it before sending
+
+**Preview** opens a finished book with its index beside its captions. Click any line to hear the book from there, which is a quick way to check that the captions line up. You can also search for a phrase, or switch between indexes if you've made more than one.
+
 ### Chapters and scenes
 
 Next to a finished book, open the **Index** menu and pick a model. It reads the captions and finds the chapters and scenes, which show up in the iPhone app under **Contents**.
 
-- Make indexes with two or more models, then choose **View and Compare** to see them side by side and pick the one to use.
+- Make indexes with two or more models, then choose **Compare Indexes** to see them side by side and pick the one to use.
 - The **(plan)** models use Claude Code and count toward your Claude plan's limits. Install Claude Code, then run `claude auth login` in Terminal once. The app won't start if Claude Code is set to bill an API key.
 - The **(API)** models need a key from the Claude Console and are billed there. Add the key in the app's Settings.
 - In Settings you can also add any other command, or any OpenAI-style server such as LM Studio or Ollama.
@@ -68,14 +72,35 @@ Options, added at the end: `--fast` (quicker, less accurate, English only), `--l
 
 **Without a cable:** put the book's files in iCloud Drive. In the app, tap **+** and choose them all.
 
+### Books in several files
+
+- **A folder of files** becomes one book, with a chapter per file. Add it with **+**, or drag it over in Finder.
+- **Several loose files** added together: the app asks whether they're one book.
+- **Files already in the app:** tap **+** and choose **Group Files into a Book**, or swipe left on one and tap **Group**.
+- To rename a book, reorder its files or take some out, swipe left on it and tap **Edit**. To undo the grouping, press and hold it and choose **Split into Separate Files**.
+
+Each file keeps its own captions, and they're lined up into one continuous text.
+
 ## Using it
 
 - **Big bar:** moves through the whole book.
 - **Ruler:** small moves, about a second for each point you drag.
 - The captions follow your finger, and the audio only moves when you let go.
 - **Back to...** undoes the last jump.
-- **Text:** scroll it and tap any line to play from there. It follows along again once you tap a line or **Current line**.
+- **Text:** reads as paragraphs, with the words being spoken highlighted and a rule between chapters and scenes. Scroll it and tap any words to play from there. It follows along again once you tap some words or **Current line**.
+- **Bookmarks** (the bookmark button at the top): keep a spot, and add a note to it if you like. They show as orange dots above the big bar. Swipe left on one in the list to add a note or delete it.
 - **Find:** search for a phrase, then tap a line to play from there.
 - **Contents** (the list button at the top): chapters and scenes. Scenes you haven't reached are hidden until you tap **Show All**.
 - **Sleep:** stops the book after 15 to 60 minutes of listening, or at the end of the chapter. It fades out over the last 20 seconds and then goes back over them. If you pause for more than 10 minutes, the timer is cancelled.
 - **History:** where you started and stopped each time you listened, and where you set a sleep timer.
+
+## Renewing the iPhone app automatically
+
+`RenewScript/renew.py` rebuilds the app and reinstalls it over Wi-Fi, so you don't have to press Run every week. In Terminal:
+
+    python3 ~/Documents/code/MyPlace/RenewScript/renew.py
+    python3 ~/Documents/code/MyPlace/RenewScript/renew.py --schedule
+
+The first command renews now and asks which iPhones to look after. Each one must have been set up from Xcode once. The second checks twice a day, and opens a Terminal window to renew when 3 days or fewer are left. Use `--status` to see when each copy expires and `--unschedule` to stop.
+
+It builds whatever is in this folder at the time. If the build fails, the app on the phone isn't changed.

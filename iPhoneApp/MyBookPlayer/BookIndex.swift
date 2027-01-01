@@ -12,6 +12,13 @@ struct BookIndex: Decodable {
 
     let entries: [Entry]
 
+    /// Joins the indexes of several files, moving each one to where its file starts.
+    static func joining(_ files: [(index: BookIndex, start: Double)]) -> BookIndex {
+        BookIndex(entries: files.flatMap { file in
+            file.index.entries.map { Entry(start: $0.start + file.start, kind: $0.kind, title: $0.title) }
+        })
+    }
+
     static func read(_ url: URL) -> BookIndex? {
         guard let data = try? Data(contentsOf: url) else { return nil }
         return try? JSONDecoder().decode(BookIndex.self, from: data)

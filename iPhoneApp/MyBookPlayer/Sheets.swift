@@ -114,6 +114,89 @@ struct HistoryView: View {
     }
 }
 
+/// The spots you've kept, in book order. Tap one to play from there.
+struct BookmarksView: View {
+    let bookmarks: [Bookmark]
+    let bookID: String
+    let captions: Captions?
+    let player: PlayerModel
+    @EnvironmentObject private var library: Library
+    @Environment(\.dismiss) private var dismiss
+    @State private var editing: Bookmark?
+    @State private var isEditing = false
+    @State private var note = ""
+
+    var body: some View {
+        NavigationStack {
+            List(bookmarks) { bookmark in
+                Button {
+                    player.play(from: bookmark.time)
+                    dismiss()
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if !bookmark.note.isEmpty {
+                            Text(bookmark.note)
+                                .font(.headline)
+                                .foregroundStyle(Color.primary)
+                        }
+                        if let text = captions?.text(at: bookmark.time) {
+                            Text(text)
+                                .foregroundStyle(bookmark.note.isEmpty ? Color.primary : Color.secondary)
+                                .lineLimit(2)
+                        }
+                        Text(place(of: bookmark))
+                            .font(.footnote.monospacedDigit())
+                            .foregroundStyle(Color.secondary)
+                    }
+                }
+                .swipeActions {
+                    Button("Delete") { library.removeBookmark(bookmark, from: bookID) }
+                        .tint(.red)
+                    Button("Note") { edit(bookmark) }
+                        .tint(.blue)
+                }
+                .contextMenu {
+                    Button(bookmark.note.isEmpty ? "Add Note" : "Edit Note", systemImage: "pencil") { edit(bookmark) }
+                    Button("Delete", systemImage: "trash", role: .destructive) {
+                        library.removeBookmark(bookmark, from: bookID)
+                    }
+                }
+            }
+            .overlay {
+                if bookmarks.isEmpty {
+                    ContentUnavailableView("No bookmarks", systemImage: "bookmark",
+                                           description: Text("Add one from the bookmark button in the player."))
+                }
+            }
+            .navigationTitle("Bookmarks")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+            }
+            .alert("Bookmark note", isPresented: $isEditing) {
+                TextField("Note", text: $note)
+                Button("Save") {
+                    if let editing { library.setNote(note, on: editing, in: bookID) }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Leave it empty to remove the note.")
+            }
+        }
+    }
+
+    private func edit(_ bookmark: Bookmark) {
+        editing = bookmark
+        note = bookmark.note
+        isEditing = true
+    }
+
+    private func place(of bookmark: Bookmark) -> String {
+        let chapter = player.chapter(at: bookmark.time).map { ", " + $0.title } ?? ""
+        return clock(bookmark.time) + chapter
+    }
+}
+
 /// Chapters, with the scenes found by the Mac app underneath.
 struct ContentsView: View {
     let chapters: [Chapter]

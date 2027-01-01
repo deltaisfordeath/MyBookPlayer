@@ -20,6 +20,14 @@ struct CaptionMakerApp: App {
         }
         .defaultSize(width: 620, height: 700)
 
+        WindowGroup("Preview", id: "preview", for: URL.self) { $audio in
+            if let audio {
+                PreviewView(audio: audio)
+                    .environmentObject(queue)
+            }
+        }
+        .defaultSize(width: 920, height: 680)
+
         Settings {
             SettingsView()
                 .environmentObject(models)

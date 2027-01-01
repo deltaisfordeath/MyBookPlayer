@@ -7,14 +7,14 @@ struct PlayerView: View {
     @State private var sheet: Sheet?
 
     private enum Sheet: String, Identifiable {
-        case transcript, history, contents
+        case transcript, history, contents, bookmarks
         var id: String { rawValue }
     }
 
     var body: some View {
         VStack(spacing: 18) {
-            CaptionPane(captions: player.captions, time: player.time, scrubTime: player.scrubTime,
-                        hasFile: book.captions != nil, player: player)
+            CaptionPane(captions: player.captions, text: player.text, time: player.time, scrubTime: player.scrubTime,
+                        hasFile: book.hasCaptions, player: player)
 
             if let problem = player.problem {
                 Text(problem)
@@ -39,7 +39,7 @@ struct PlayerView: View {
                 .frame(minHeight: 36)
 
                 BookBar(time: player.shownTime, duration: player.duration,
-                        marks: player.knownChapters.map(\.start),
+                        marks: player.knownChapters.map(\.start), bookmarks: bookmarks.map(\.time),
                         onDrag: { player.scrub(to: $0) }, onEnd: { player.endScrub() },
                         onStep: { player.skip($0) })
 
@@ -48,6 +48,8 @@ struct PlayerView: View {
                     Spacer()
                     Text("-" + clock(player.duration - player.shownTime))
                 }
+                // Laid over the row, so it stays centered however wide the times are.
+                .overlay { Text(percentDone) }
                 .font(.footnote.monospacedDigit())
                 .foregroundStyle(.secondary)
             }
@@ -112,6 +114,15 @@ struct PlayerView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Button("Add Bookmark Here", systemImage: "plus") { player.addBookmark() }
+                    Button("View Bookmarks", systemImage: "list.bullet") { sheet = .bookmarks }
+                        .disabled(bookmarks.isEmpty)
+                } label: {
+                    Label("Bookmarks", systemImage: isAtBookmark ? "bookmark.fill" : "bookmark")
+                }
+            }
+            ToolbarItem(placement: .primaryAction) {
                 if !player.chapters.isEmpty || player.index != nil {
                     Button { sheet = .contents } label: {
                         Label("Contents", systemImage: "list.bullet")
@@ -120,6 +131,7 @@ struct PlayerView: View {
             }
         }
         .onAppear { player.open(book) }
+        .sensoryFeedback(.success, trigger: bookmarks.count) { before, now in now > before }
         .sheet(item: $sheet) { which in
             switch which {
             case .transcript:
@@ -129,11 +141,24 @@ struct PlayerView: View {
             case .history:
                 HistoryView(history: library.progress[book.id]?.history ?? [],
                             captions: player.captions, player: player)
+            case .bookmarks:
+                BookmarksView(bookmarks: bookmarks, bookID: book.id, captions: player.captions, player: player)
             case .contents:
                 ContentsView(chapters: player.chapters, index: player.index,
                              reached: library.progress[book.id]?.reached ?? 0, player: player)
             }
         }
+    }
+
+    private var bookmarks: [Bookmark] { library.progress[book.id]?.marks ?? [] }
+
+    /// Fills in the icon around a bookmark, which also shows that a new one was saved.
+    private var isAtBookmark: Bool { bookmarks.contains { abs($0.time - player.shownTime) < 5 } }
+
+    /// Rounded down, so 100% only shows at the very end.
+    private var percentDone: String {
+        guard player.duration > 0 else { return "" }
+        return "\(Int(100 * min(max(player.shownTime / player.duration, 0), 1)))%"
     }
 
     private func speedName(_ speed: Float) -> String {
@@ -170,6 +195,7 @@ private struct SleepButton: View {
 /// The book's text. It follows along on its own until you scroll it.
 private struct CaptionPane: View {
     let captions: Captions?
+    let text: ReadingText?
     let time: Double
     let scrubTime: Double?
     let hasFile: Bool
@@ -177,9 +203,9 @@ private struct CaptionPane: View {
 
     var body: some View {
         ZStack {
-            if let captions {
-                // The list stays put underneath while scrubbing, showing the spot you left.
-                FollowingText(captions: captions, current: captions.index(at: time), player: player)
+            if let captions, let text {
+                // The text stays put underneath while scrubbing, showing the spot you left.
+                FollowingText(text: text, current: captions.index(at: time), player: player)
                     .equatable()
                 if let scrubTime {
                     ScrubPreview(captions: captions, time: scrubTime)
@@ -198,59 +224,68 @@ private struct CaptionPane: View {
     }
 }
 
-/// Every line of the book. Scroll anywhere and tap a line to play from it.
-/// Equatable so that it's only redrawn when the spoken line changes, not on every clock tick.
+/// The whole book as paragraphs. Scroll anywhere and tap the words to play from them.
+/// Equatable so that it's only redrawn when the spoken words change, not on every clock tick.
 private struct FollowingText: View, Equatable {
-    let captions: Captions
-    let current: Int?
+    let text: ReadingText
+    let current: Int?           // the caption being spoken
     let player: PlayerModel
     @State private var following = true
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     nonisolated static func == (a: FollowingText, b: FollowingText) -> Bool {
-        a.captions === b.captions && a.current == b.current
+        a.text === b.text && a.current == b.current
     }
 
     var body: some View {
+        let here = text.paragraph(ofCue: current)
         ScrollViewReader { scroller in
-            List(captions.cues) { cue in
-                Button {
-                    following = true
-                    player.play(from: cue.start)
-                } label: {
-                    Text(cue.text)
-                        .font(.title3)
-                        .foregroundStyle(cue.id == current ? Color.primary : Color.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .listRowSeparator(.hidden)
-                .listRowBackground(cue.id == current ? Color.accentColor.opacity(0.15) : Color.clear)
+            List(text.paragraphs) { paragraph in
+                ParagraphRow(paragraph: paragraph,
+                             highlighted: paragraph.pieces.contains { $0.cue == current } ? current : nil)
+                    .equatable()
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
+            .environment(\.defaultMinListRowHeight, 0)
+            // Each caption's words are a link to that caption.
+            .environment(\.openURL, OpenURLAction { url in
+                if let cue = FlowingText.cue(from: url), let cues = player.captions?.cues, cues.indices.contains(cue) {
+                    following = true
+                    player.play(from: cues[cue].start)
+                }
+                return .handled
+            })
             .onScrollPhaseChange { _, phase in
                 if phase == .interacting { following = false }      // your finger, not the app
             }
             .onAppear {
-                DispatchQueue.main.async { show(current, scroller) }
+                DispatchQueue.main.async { show(here, scroller) }
+            }
+            // The chapters or index arrived after the captions, so the paragraphs have changed.
+            .onChange(of: ObjectIdentifier(text)) { _, _ in
+                DispatchQueue.main.async { show(here, scroller) }
             }
             .onChange(of: current) { old, new in
+                let before = text.paragraph(ofCue: old) ?? 0, now = text.paragraph(ofCue: new) ?? 0
                 // A big move (scrubbing, a chapter, a skip) always brings the text along.
-                let isNextLine = abs((new ?? 0) - (old ?? 0)) <= 2
-                if !isNextLine { following = true }
+                let isNext = abs(now - before) <= 1
+                if !isNext { following = true }
                 guard following else { return }
-                if isNextLine {
-                    withAnimation { show(new, scroller) }
-                } else {
-                    show(new, scroller)
+                if !isNext {
+                    show(now, scroller)
+                } else if now != before || isTall(now) {
+                    withAnimation { show(now, scroller) }
                 }
             }
             .overlay(alignment: .bottom) {
                 if !following {
                     Button {
                         following = true
-                        show(current, scroller)
+                        show(here, scroller)
                     } label: {
                         Label("Current line", systemImage: "scope")
                             .font(.subheadline)
@@ -263,12 +298,77 @@ private struct FollowingText: View, Equatable {
         }
     }
 
-    private func show(_ line: Int?, _ scroller: ScrollViewProxy) {
-        scroller.scrollTo(line ?? 0, anchor: .center)
+    /// Too tall to fit on screen all at once, so it has to scroll as it's read.
+    private func isTall(_ paragraph: Int) -> Bool {
+        typeSize >= .xxLarge || text.paragraphs[paragraph].length > 420
+    }
+
+    private func show(_ paragraph: Int?, _ scroller: ScrollViewProxy) {
+        let paragraph = paragraph ?? 0
+        guard text.paragraphs.indices.contains(paragraph) else { return }
+        // Most paragraphs sit in the middle while the highlight moves through them. For a tall one, line up
+        // the spoken words with the same point in the window, which always keeps them in view.
+        let y = isTall(paragraph) ? text.paragraphs[paragraph].place(of: current ?? 0) : 0.5
+        scroller.scrollTo(paragraph, anchor: UnitPoint(x: 0.5, y: y))
     }
 }
 
-/// The lines around your finger while scrubbing.
+/// One paragraph, with a rule above it where a chapter or scene begins.
+private struct ParagraphRow: View, Equatable {
+    let paragraph: ReadingText.Paragraph
+    let highlighted: Int?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if let opening = paragraph.opening {
+                if paragraph.id > 0 {
+                    Divider()
+                        .padding(.top, 18)
+                }
+                if case .chapter(let title) = opening {
+                    Text(title)
+                        .font(.headline)
+                        .foregroundStyle(Color.secondary)
+                        .accessibilityAddTraits(.isHeader)
+                }
+            }
+            FlowingText(pieces: paragraph.pieces, highlighted: highlighted)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Captions run together as ordinary text, with one of them highlighted.
+private struct FlowingText: View {
+    let pieces: [ReadingText.Piece]
+    let highlighted: Int?
+
+    var body: some View {
+        Text(styled)
+            .font(.title3)
+            .lineSpacing(3)
+            .tint(Color.primary)        // links would otherwise be blue
+    }
+
+    private var styled: AttributedString {
+        var whole = AttributedString()
+        for (i, piece) in pieces.enumerated() {
+            var part = AttributedString(piece.text)
+            part.link = URL(string: "caption:\(piece.cue)")
+            if piece.cue == highlighted { part.backgroundColor = Color.accentColor.opacity(0.35) }
+            if i > 0 { whole += AttributedString(" ") }
+            whole += part
+        }
+        return whole
+    }
+
+    static func cue(from url: URL) -> Int? {
+        let text = url.absoluteString
+        return text.hasPrefix("caption:") ? Int(text.dropFirst("caption:".count)) : nil
+    }
+}
+
+/// The words around your finger while scrubbing.
 private struct ScrubPreview: View {
     let captions: Captions
     let time: Double
@@ -276,29 +376,26 @@ private struct ScrubPreview: View {
     var body: some View {
         let current = captions.index(at: time)
         let middle = current ?? 0
-        let nearby = max(0, middle - 2)...min(captions.cues.count - 1, middle + 3)
+        let nearby = max(0, middle - 2)...min(captions.cues.count - 1, middle + 6)
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                ForEach(captions.cues[nearby]) { cue in
-                    Text(cue.text)
-                        .font(cue.id == current ? .title3.weight(.semibold) : .body)
-                        .foregroundStyle(cue.id == current ? .primary : .secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-            .padding(16)
+            FlowingText(pieces: captions.cues[nearby].map { ReadingText.Piece(cue: $0.id, text: $0.text) },
+                        highlighted: current)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.accentColor.opacity(0.15))
-        .background(Color(uiColor: .systemBackground))      // hides the list underneath
+        .background(Color(uiColor: .systemBackground))      // hides the text underneath
+        .allowsHitTesting(false)
     }
 }
 
-/// The whole book, end to end, with a small mark for each chapter.
+/// The whole book, end to end, with a small line for each chapter and a dot for each bookmark.
 private struct BookBar: View {
     let time: Double
     let duration: Double
     let marks: [Double]
+    let bookmarks: [Double]
     let onDrag: (Double) -> Void
     let onEnd: () -> Void
     let onStep: (Double) -> Void
@@ -315,6 +412,13 @@ private struct BookBar: View {
                         Rectangle().fill(Color.primary.opacity(0.35))
                             .frame(width: 1, height: 14)
                             .offset(x: width * CGFloat(min(marks[i] / duration, 1)))
+                    }
+                }
+                if duration > 0 {
+                    ForEach(bookmarks.indices, id: \.self) { i in
+                        Circle().fill(Color.orange)
+                            .frame(width: 7, height: 7)
+                            .offset(x: width * CGFloat(min(bookmarks[i] / duration, 1)) - 3.5, y: -12)
                     }
                 }
                 Circle().fill(Color.accentColor).frame(width: 24, height: 24)

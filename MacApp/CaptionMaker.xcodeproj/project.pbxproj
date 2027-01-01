@@ -34,6 +34,25 @@
 			isa = PBXBuildFile;
 			fileRef = B2C3D4E5F60718293A4B0016;
 		};
+		B2C3D4E5F60718293A4B0018 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Captions.swift;
+			sourceTree = "<group>";
+		};
+		B2C3D4E5F60718293A4B0019 = {
+			isa = PBXBuildFile;
+			fileRef = B2C3D4E5F60718293A4B0018;
+		};
+		B2C3D4E5F60718293A4B001A = {
+			isa = PBXGroup;
+			children = (
+				B2C3D4E5F60718293A4B0018,
+			);
+			name = "Shared with iPhone";
+			path = ../iPhoneApp/MyBookPlayer;
+			sourceTree = "<group>";
+		};
 		B2C3D4E5F60718293A4B0004 = {
 			isa = PBXBuildFile;
 			fileRef = B2C3D4E5F60718293A4B0002;
@@ -71,6 +90,7 @@
 			children = (
 				B2C3D4E5F60718293A4B0006,
 				B2C3D4E5F60718293A4B0007,
+				B2C3D4E5F60718293A4B001A,
 				B2C3D4E5F60718293A4B0008,
 			);
 			sourceTree = "<group>";
@@ -79,6 +99,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B2C3D4E5F60718293A4B0019,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

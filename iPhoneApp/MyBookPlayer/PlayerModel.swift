@@ -13,9 +13,11 @@ struct Chapter: Identifiable, Equatable {
 /// which is why it's safe to mark as @unchecked Sendable.
 final class PlayerModel: ObservableObject, @unchecked Sendable {
     @Published private(set) var book: Book?
-    @Published private(set) var captions: Captions?
-    @Published private(set) var chapters: [Chapter] = []      // marked in the audio file
-    @Published private(set) var index: BookIndex?
+    @Published private(set) var captions: Captions? { didSet { layOutText() } }
+    @Published private(set) var chapters: [Chapter] = [] { didSet { layOutText() } }      // marked in the audio file
+    @Published private(set) var index: BookIndex? { didSet { layOutText() } }
+    /// The captions as paragraphs, with breaks at chapters and scenes.
+    @Published private(set) var text: ReadingText?
     @Published private(set) var isPlaying = false
     @Published private(set) var time = 0.0
     @Published private(set) var duration = 0.0
@@ -39,6 +41,7 @@ final class PlayerModel: ObservableObject, @unchecked Sendable {
     private var stretch: Stretch?
     private var lastSave = Date.distantPast
     private var lastTick: Date?
+    private var textVersion = 0
     private var pausedAt: Date?
     var currentDate: () -> Date = { Date() }        // replaced in tests
     private var observers: [Any] = []
@@ -73,20 +76,55 @@ final class PlayerModel: ObservableObject, @unchecked Sendable {
         returnTime = nil
         problem = nil
 
-        // Precise timing matters: MP3s can otherwise drift away from their captions.
-        let asset = AVURLAsset(url: book.audio, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        isReady = false
+        statusWatch = nil
+        player.replaceCurrentItem(with: nil)
+        player.defaultRate = rate
+        if book.isJoined {
+            openJoined(book)
+        } else if let part = book.parts.first {
+            // Precise timing matters: MP3s can otherwise drift away from their captions.
+            let asset = AVURLAsset(url: part.audio, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+            use(asset)
+            loadText(for: book, starts: [0])
+            loadDetails(of: asset, for: book)
+        }
+    }
+
+    private func openJoined(_ book: Book) {
+        Task {
+            do {
+                let joined = try await JoinedAudio.make(from: book.parts.map { ($0.audio, $0.name) })
+                DispatchQueue.main.async {
+                    guard self.book == book else { return }
+                    self.duration = joined.duration
+                    self.library.update(book.id) { $0.duration = joined.duration }
+                    self.chapters = zip(joined.titles, joined.starts).enumerated().map {
+                        Chapter(id: $0.offset, title: $0.element.0, start: $0.element.1)
+                    }
+                    self.use(joined.asset)
+                    self.loadText(for: book, starts: joined.starts)
+                    self.updateNowPlaying()
+                }
+            } catch {
+                let reason = error.localizedDescription
+                DispatchQueue.main.async {
+                    guard self.book == book else { return }
+                    self.pause()
+                    self.problem = "This book couldn't be opened. \(reason)"
+                }
+            }
+        }
+    }
+
+    private func use(_ asset: AVAsset) {
         let item = AVPlayerItem(asset: asset)
         item.audioTimePitchAlgorithm = .timeDomain      // keeps voices natural at other speeds
-        isReady = false
         player.replaceCurrentItem(with: item)
         player.defaultRate = rate
         statusWatch = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
             DispatchQueue.main.async { self?.statusChanged(item) }
         }
-
-        loadCaptions(for: book)
-        loadIndex(for: book)
-        loadDetails(of: asset, for: book)
     }
 
     private func statusChanged(_ item: AVPlayerItem) {
@@ -101,24 +139,23 @@ final class PlayerModel: ObservableObject, @unchecked Sendable {
         }
     }
 
-    private func loadCaptions(for book: Book) {
-        guard let url = book.captions else { return }
+    /// Loads the captions and index of every file in the book, lined up with where each file starts.
+    private func loadText(for book: Book, starts: [Double]) {
         DispatchQueue.global(qos: .userInitiated).async {
-            guard let data = try? Data(contentsOf: url) else { return }
-            let text = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
-            let loaded = Captions(fileText: text)
-            DispatchQueue.main.async {
-                if self.book == book { self.captions = loaded.cues.isEmpty ? nil : loaded }
+            var texts: [(captions: Captions, start: Double)] = []
+            var indexes: [(index: BookIndex, start: Double)] = []
+            for (part, start) in zip(book.parts, starts) {
+                if let url = part.captions, let data = try? Data(contentsOf: url) {
+                    texts.append((Captions(fileText: String(decoding: data, as: UTF8.self)), start))
+                }
+                if let url = part.index, let found = BookIndex.read(url) { indexes.append((found, start)) }
             }
-        }
-    }
-
-    private func loadIndex(for book: Book) {
-        guard let url = book.index else { return }
-        DispatchQueue.global(qos: .userInitiated).async {
-            let loaded = BookIndex.read(url)
+            let captions = Captions(joining: texts)
+            let index = indexes.isEmpty ? nil : BookIndex.joining(indexes)
             DispatchQueue.main.async {
-                if self.book == book { self.index = loaded }
+                guard self.book == book else { return }
+                self.captions = captions.cues.isEmpty ? nil : captions
+                self.index = index
             }
         }
     }
@@ -158,11 +195,13 @@ final class PlayerModel: ObservableObject, @unchecked Sendable {
         }
     }
 
-    /// Call before deleting a book's files.
+    /// Call before deleting or regrouping a book's files.
     func close(_ book: Book) {
-        guard self.book == book else { return }
+        guard self.book?.id == book.id else { return }
         pause()
         sleepTimer = nil
+        isReady = false
+        statusWatch = nil
         player.replaceCurrentItem(with: nil)
         self.book = nil
         captions = nil
@@ -293,6 +332,10 @@ final class PlayerModel: ObservableObject, @unchecked Sendable {
         updateNowPlaying()
     }
 
+    func addBookmark() {
+        if let book { library.addBookmark(to: book.id, at: time) }
+    }
+
     // MARK: Scrubbing
 
     func scrub(to target: Double) { scrubTime = clamp(target) }
@@ -304,6 +347,28 @@ final class PlayerModel: ObservableObject, @unchecked Sendable {
     }
 
     func cancelScrub() { scrubTime = nil }
+
+    // MARK: Text
+
+    /// Runs again whenever the captions, chapters or index arrive, since they load separately.
+    private func layOutText() {
+        textVersion += 1
+        let version = textVersion
+        guard let captions else {
+            text = nil
+            return
+        }
+        let scenes = (index?.entries ?? []).filter { !$0.isChapter }
+        let openings = (knownChapters.map { (start: $0.start, opening: ReadingText.Opening.chapter($0.title)) }
+                        + scenes.map { (start: $0.start, opening: ReadingText.Opening.scene) })
+            .sorted { $0.start < $1.start }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let laidOut = ReadingText(cues: captions.cues, openings: openings)
+            DispatchQueue.main.async {
+                if self.textVersion == version { self.text = laidOut }
+            }
+        }
+    }
 
     // MARK: Chapters
 
