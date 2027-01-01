@@ -1,0 +1,235 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+		B2C3D4E5F60718293A4B0001 = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = "MyBookPlayer Captions.app";
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2C3D4E5F60718293A4B0002 = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.script.sh;
+			path = make_captions.sh;
+			sourceTree = "<group>";
+		};
+		B2C3D4E5F60718293A4B0003 = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.script.python;
+			path = make_captions.py;
+			sourceTree = "<group>";
+		};
+		B2C3D4E5F60718293A4B0016 = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.script.python;
+			path = make_index.py;
+			sourceTree = "<group>";
+		};
+		B2C3D4E5F60718293A4B0017 = {
+			isa = PBXBuildFile;
+			fileRef = B2C3D4E5F60718293A4B0016;
+		};
+		B2C3D4E5F60718293A4B0004 = {
+			isa = PBXBuildFile;
+			fileRef = B2C3D4E5F60718293A4B0002;
+		};
+		B2C3D4E5F60718293A4B0005 = {
+			isa = PBXBuildFile;
+			fileRef = B2C3D4E5F60718293A4B0003;
+		};
+		B2C3D4E5F60718293A4B0006 = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = CaptionMaker;
+			sourceTree = "<group>";
+		};
+		B2C3D4E5F60718293A4B0007 = {
+			isa = PBXGroup;
+			children = (
+				B2C3D4E5F60718293A4B0002,
+				B2C3D4E5F60718293A4B0003,
+				B2C3D4E5F60718293A4B0016,
+			);
+			name = MacScript;
+			path = ../MacScript;
+			sourceTree = "<group>";
+		};
+		B2C3D4E5F60718293A4B0008 = {
+			isa = PBXGroup;
+			children = (
+				B2C3D4E5F60718293A4B0001,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		B2C3D4E5F60718293A4B0009 = {
+			isa = PBXGroup;
+			children = (
+				B2C3D4E5F60718293A4B0006,
+				B2C3D4E5F60718293A4B0007,
+				B2C3D4E5F60718293A4B0008,
+			);
+			sourceTree = "<group>";
+		};
+		B2C3D4E5F60718293A4B000A = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B2C3D4E5F60718293A4B000B = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B2C3D4E5F60718293A4B000C = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2C3D4E5F60718293A4B0004,
+				B2C3D4E5F60718293A4B0005,
+				B2C3D4E5F60718293A4B0017,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B2C3D4E5F60718293A4B000D = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2C3D4E5F60718293A4B0014;
+			buildPhases = (
+				B2C3D4E5F60718293A4B000A,
+				B2C3D4E5F60718293A4B000B,
+				B2C3D4E5F60718293A4B000C,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				B2C3D4E5F60718293A4B0006,
+			);
+			name = CaptionMaker;
+			productName = CaptionMaker;
+			productReference = B2C3D4E5F60718293A4B0001;
+			productType = "com.apple.product-type.application";
+		};
+		B2C3D4E5F60718293A4B000E = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+			};
+			buildConfigurationList = B2C3D4E5F60718293A4B0015;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = B2C3D4E5F60718293A4B0009;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = B2C3D4E5F60718293A4B0008;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				B2C3D4E5F60718293A4B000D,
+			);
+		};
+		B2C3D4E5F60718293A4B000F = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		B2C3D4E5F60718293A4B0010 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				SWIFT_COMPILATION_MODE = wholemodule;
+			};
+			name = Release;
+		};
+		B2C3D4E5F60718293A4B0011 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "MyBookPlayer Captions";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.kenny.mybookplayer.captions;
+				PRODUCT_NAME = "MyBookPlayer Captions";
+			};
+			name = Debug;
+		};
+		B2C3D4E5F60718293A4B0012 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "MyBookPlayer Captions";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.kenny.mybookplayer.captions;
+				PRODUCT_NAME = "MyBookPlayer Captions";
+			};
+			name = Release;
+		};
+		B2C3D4E5F60718293A4B0014 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2C3D4E5F60718293A4B0011,
+				B2C3D4E5F60718293A4B0012,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2C3D4E5F60718293A4B0015 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2C3D4E5F60718293A4B000F,
+				B2C3D4E5F60718293A4B0010,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+	};
+	rootObject = B2C3D4E5F60718293A4B000E;
+}

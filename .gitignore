@@ -21,4 +21,5 @@ __pycache__/
 *.opus
 *.wav
 *.srt
+*.bookindex
 *.vtt

@@ -15,6 +15,7 @@
 			<array>
 				<string>public.audio</string>
 				<string>org.matroska.srt</string>
+				<string>com.kenny.mybookplayer.index</string>
 			</array>
 		</dict>
 	</array>
@@ -26,6 +27,26 @@
 	</array>
 	<key>UIFileSharingEnabled</key>
 	<true/>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Book index</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.kenny.mybookplayer.index</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>bookindex</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
 	<key>UTImportedTypeDeclarations</key>
 	<array>
 		<dict>

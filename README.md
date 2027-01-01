@@ -2,7 +2,8 @@
 
 An audiobook player that shows the words as you scrub, so you can find where you left off.
 
-- `MacScript/` makes the captions on your Mac.
+- `MacApp/` is the Mac app that makes the captions. Drop in an audiobook, then share the result.
+- `MacScript/` is the script it runs, which also works in Terminal.
 - `iPhoneApp/` is the iPhone app (iOS 18 or later).
 - `WebTest/` is a small web app for testing lock-screen playback on an iPhone. Cloudflare Pages publishes this folder, and nothing else here, each time `main` is pushed.
 
@@ -23,25 +24,49 @@ If Xcode says it doesn't support the phone's iOS version, update Xcode.
 
 ## 2. Make captions
 
-Open Terminal. Type `bash` and a space, drag in `MacScript/make_captions.sh`, then drag in an audiobook, and press Return. It looks like this:
+### With the Mac app
 
-    bash ~/Documents/code/MyPlace/MacScript/make_captions.sh ~/Downloads/Dracula
+1. Open `MacApp/CaptionMaker.xcodeproj` in Xcode and press **Run** (Cmd-R). It doesn't need an Apple account.
+2. To keep it, right-click **MyBookPlayer Captions** in the Dock, choose Options > **Show in Finder**, and copy it to Applications. Unlike the iPhone app, it doesn't expire.
 
-- The audiobook can be one file, or a folder of tracks. A folder becomes one book with a chapter per track, in number order.
-- You can drag in several books at once.
-- The first run downloads the tools and a 1.6 GB speech model. After that it works offline.
-- To stop, press Control-C. Run the same command again to carry on.
+Drop in an audio file, or a folder of tracks. A folder becomes one book with a chapter per track, in number order. If you drop several loose files, it asks whether they're one book.
+
+- The first book downloads the tools and a 1.6 GB speech model. After that it works offline.
 - Try a short book first to see how fast it goes on your Mac.
+- **Stop** keeps what's done, and **Resume** carries on from there. If you quit, drop the same book in again.
+- **Share** sends a finished book's audio and captions by AirDrop, Mail, Messages and so on. To send only the captions, right-click the book and choose **Copy Caption File**.
 
 The results go in **My Place Books** in your home folder: an `.m4b` audio file and an `.srt` caption file with the same name. Keep the names matching.
 
-Options, added at the end: `--fast` (quicker, less accurate, English only), `--language es` (other languages), `--redo` (start again).
+### Chapters and scenes
+
+Next to a finished book, open the **Index** menu and pick a model. It reads the captions and finds the chapters and scenes, which show up in the iPhone app under **Contents**.
+
+- Make indexes with two or more models, then choose **View and Compare** to see them side by side and pick the one to use.
+- The **(plan)** models use Claude Code and count toward your Claude plan's limits. Install Claude Code, then run `claude auth login` in Terminal once. The app won't start if Claude Code is set to bill an API key.
+- The **(API)** models need a key from the Claude Console and are billed there. Add the key in the app's Settings.
+- In Settings you can also add any other command, or any OpenAI-style server such as LM Studio or Ollama.
+- If you stop, or reach a usage limit, start the same model again later and it carries on.
+
+The book's text is sent to whichever model you pick. Models running on your Mac keep it on your Mac.
+
+### In Terminal
+
+The app runs this script for you, and you can also use it directly:
+
+    bash ~/Documents/code/MyPlace/MacScript/make_captions.sh ~/Downloads/Dracula
+
+To stop, press Control-C. Run the same command again to carry on.
+
+Options, added at the end: `--fast` (quicker, less accurate, English only), `--language es` (other languages), `--redo` (start again), `--join "Book name"` (treat several files as one book).
 
 ## 3. Copy books to the iPhone
 
-**By cable:** in Finder, click the iPhone in the sidebar, then **Files**. Drag both files onto **MyBookPlayer**.
+**By AirDrop:** press **Share** in the Mac app and choose AirDrop. If the iPhone offers a choice of apps, choose **MyBookPlayer**. If it saves to Files instead, tap **+** in the app and choose all of the book's files.
 
-**Without a cable:** put both files in iCloud Drive. In the app, tap **+** and choose both.
+**By cable:** in Finder, click the iPhone in the sidebar, then **Files**. Drag the book's files onto **MyBookPlayer**.
+
+**Without a cable:** put the book's files in iCloud Drive. In the app, tap **+** and choose them all.
 
 ## Using it
 
@@ -51,4 +76,6 @@ Options, added at the end: `--fast` (quicker, less accurate, English only), `--l
 - **Back to...** undoes the last jump.
 - **Text:** scroll it and tap any line to play from there. It follows along again once you tap a line or **Current line**.
 - **Find:** search for a phrase, then tap a line to play from there.
-- **History:** where you started and stopped each time you listened.
+- **Contents** (the list button at the top): chapters and scenes. Scenes you haven't reached are hidden until you tap **Show All**.
+- **Sleep:** stops the book after 15 to 60 minutes of listening, or at the end of the chapter. It fades out over the last 20 seconds and then goes back over them. If you pause for more than 10 minutes, the timer is cancelled.
+- **History:** where you started and stopped each time you listened, and where you set a sleep timer.

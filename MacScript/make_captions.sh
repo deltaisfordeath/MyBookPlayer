@@ -7,6 +7,11 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SUPPORT="$HOME/Library/Application Support/MyPlace"
 VENV="$SUPPORT/venv"
+SCRIPT="make_captions.py"
+if [ "${1:-}" = "--index" ]; then       # used by the Mac app to make a chapter and scene index
+  SCRIPT="make_index.py"
+  shift
+fi
 
 if [ "$#" -eq 0 ]; then
   echo "Drag an audiobook file, or a folder of tracks, into this window and press Return:"
@@ -28,5 +33,9 @@ if [ ! -f "$VENV/.ready" ]; then
   touch "$VENV/.ready"
 fi
 
+# The Mac app keeps the computer awake itself, and needs to be able to stop Python directly.
+if [ -n "${MYBOOKPLAYER_APP:-}" ]; then
+  exec "$VENV/bin/python" "$HERE/$SCRIPT" "$@"
+fi
 # caffeinate keeps the Mac from idle-sleeping part way through a long book.
-exec caffeinate -i "$VENV/bin/python" "$HERE/make_captions.py" "$@"
+exec caffeinate -i "$VENV/bin/python" "$HERE/$SCRIPT" "$@"

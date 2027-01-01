@@ -5,6 +5,7 @@ struct Book: Identifiable, Hashable {
     let id: String              // path inside the app's Documents folder
     let audio: URL
     let captions: URL?
+    var index: URL? = nil
 
     var title: String { audio.deletingPathExtension().lastPathComponent }
 }
@@ -16,6 +17,7 @@ struct Stretch: Codable, Identifiable {
     var ended: Date
     var from: Double
     var to: Double
+    var sleepTimerAt: Double?       // where a sleep timer was set; optional so older saves still load
 }
 
 struct Progress: Codable {
@@ -23,6 +25,9 @@ struct Progress: Codable {
     var duration = 0.0
     var rate: Float = 1
     var history: [Stretch] = []     // newest first
+
+    /// The furthest point you've actually listened to, leaving out places you only skimmed past.
+    var reached: Double { history.map { max($0.from, $0.to) }.max() ?? 0 }
 }
 
 final class Library: ObservableObject {
@@ -33,6 +38,7 @@ final class Library: ObservableObject {
 
     static let audioTypes: Set<String> = ["m4b", "m4a", "mp3", "aac", "wav", "flac", "aif", "aiff"]
     static let captionTypes: Set<String> = ["srt", "vtt"]
+    static let indexType = "bookindex"
 
     private let documents: URL
     private let progressFile: URL
@@ -62,23 +68,28 @@ final class Library: ObservableObject {
         for url in files where Library.captionTypes.contains(url.pathExtension.lowercased()) {
             captionFiles[Library.pairingKey(url)] = url
         }
+        var indexFiles: [String: URL] = [:]
+        for url in files where url.pathExtension.lowercased() == Library.indexType {
+            indexFiles[Library.pairingKey(url)] = url
+        }
         books = files
             .filter { Library.audioTypes.contains($0.pathExtension.lowercased()) }
             .map { url in
                 Book(id: String(url.path.dropFirst(documents.path.count + 1)),
                      audio: url,
-                     captions: captionFiles[Library.pairingKey(url)])
+                     captions: captionFiles[Library.pairingKey(url)],
+                     index: indexFiles[Library.pairingKey(url)])
             }
             .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
 
-    /// An audio file and a caption file belong together when everything but the extension matches.
+    /// An audio file, its captions and its index belong together when everything but the extension matches.
     private static func pairingKey(_ url: URL) -> String {
         url.deletingPathExtension().path.lowercased()
     }
 
     func importFiles(_ urls: [URL]) {
-        let known = Library.audioTypes.union(Library.captionTypes)
+        let known = Library.audioTypes.union(Library.captionTypes).union([Library.indexType])
         let wanted = urls.filter { known.contains($0.pathExtension.lowercased()) }
         guard !wanted.isEmpty else {
             message = "Choose a book's audio file and its .srt caption file."
@@ -126,7 +137,9 @@ final class Library: ObservableObject {
     func delete(_ book: Book) {
         do {
             try FileManager.default.removeItem(at: book.audio)
-            if let captions = book.captions { try? FileManager.default.removeItem(at: captions) }
+            for extra in [book.captions, book.index] {
+                if let extra { try? FileManager.default.removeItem(at: extra) }
+            }
             progress[book.id] = nil
             writeProgress()
         } catch {

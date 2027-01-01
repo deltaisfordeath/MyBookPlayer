@@ -14,7 +14,8 @@ struct Chapter: Identifiable, Equatable {
 final class PlayerModel: ObservableObject, @unchecked Sendable {
     @Published private(set) var book: Book?
     @Published private(set) var captions: Captions?
-    @Published private(set) var chapters: [Chapter] = []
+    @Published private(set) var chapters: [Chapter] = []      // marked in the audio file
+    @Published private(set) var index: BookIndex?
     @Published private(set) var isPlaying = false
     @Published private(set) var time = 0.0
     @Published private(set) var duration = 0.0
@@ -24,6 +25,7 @@ final class PlayerModel: ObservableObject, @unchecked Sendable {
     @Published private(set) var scrubTime: Double?
     /// Where you were before the last big jump.
     @Published private(set) var returnTime: Double?
+    @Published private(set) var sleepTimer: SleepTimer?
 
     var shownTime: Double { scrubTime ?? time }
 
@@ -36,6 +38,9 @@ final class PlayerModel: ObservableObject, @unchecked Sendable {
     private var statusWatch: NSKeyValueObservation?
     private var stretch: Stretch?
     private var lastSave = Date.distantPast
+    private var lastTick: Date?
+    private var pausedAt: Date?
+    var currentDate: () -> Date = { Date() }        // replaced in tests
     private var observers: [Any] = []
     private var resumeAfterInterruption = false
 
@@ -55,6 +60,7 @@ final class PlayerModel: ObservableObject, @unchecked Sendable {
     func open(_ book: Book) {
         if self.book == book { return }
         pause()
+        sleepTimer = nil
         self.book = book
         let saved = library.progress[book.id] ?? Progress()
         time = saved.position
@@ -62,6 +68,7 @@ final class PlayerModel: ObservableObject, @unchecked Sendable {
         rate = saved.rate
         captions = nil
         chapters = []
+        index = nil
         scrubTime = nil
         returnTime = nil
         problem = nil
@@ -78,6 +85,7 @@ final class PlayerModel: ObservableObject, @unchecked Sendable {
         }
 
         loadCaptions(for: book)
+        loadIndex(for: book)
         loadDetails(of: asset, for: book)
     }
 
@@ -101,6 +109,16 @@ final class PlayerModel: ObservableObject, @unchecked Sendable {
             let loaded = Captions(fileText: text)
             DispatchQueue.main.async {
                 if self.book == book { self.captions = loaded.cues.isEmpty ? nil : loaded }
+            }
+        }
+    }
+
+    private func loadIndex(for book: Book) {
+        guard let url = book.index else { return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let loaded = BookIndex.read(url)
+            DispatchQueue.main.async {
+                if self.book == book { self.index = loaded }
             }
         }
     }
@@ -144,10 +162,12 @@ final class PlayerModel: ObservableObject, @unchecked Sendable {
     func close(_ book: Book) {
         guard self.book == book else { return }
         pause()
+        sleepTimer = nil
         player.replaceCurrentItem(with: nil)
         self.book = nil
         captions = nil
         chapters = []
+        index = nil
         time = 0
         duration = 0
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
@@ -167,6 +187,9 @@ final class PlayerModel: ObservableObject, @unchecked Sendable {
             problem = "Couldn't start audio. \(error.localizedDescription)"
             return
         }
+        // A timer left over from last night shouldn't stop the book this morning.
+        if let pausedAt, currentDate().timeIntervalSince(pausedAt) > 10 * 60 { sleepTimer = nil }
+        lastTick = nil
         if duration > 0, time >= duration - 1 { seek(to: 0) }
         if isReady { player.play() }        // plays at defaultRate
         isPlaying = true
@@ -177,7 +200,9 @@ final class PlayerModel: ObservableObject, @unchecked Sendable {
     func pause() {
         guard isPlaying else { return }
         player.pause()
+        player.volume = 1       // in case a sleep timer was fading it out
         isPlaying = false
+        pausedAt = currentDate()
         saveProgress()
         updateNowPlaying()
     }
@@ -185,6 +210,10 @@ final class PlayerModel: ObservableObject, @unchecked Sendable {
     func setRate(_ newRate: Float) {
         rate = newRate
         player.defaultRate = newRate
+        if var timer = sleepTimer, timer.length == .endOfChapter {
+            timer.chapterEnds(in: timeToChapterEnd)
+            sleepTimer = timer
+        }
         if isPlaying, isReady { player.rate = newRate }
         if let book { library.update(book.id) { $0.rate = newRate } }
         updateNowPlaying()
@@ -220,6 +249,50 @@ final class PlayerModel: ObservableObject, @unchecked Sendable {
         if let returnTime { jump(to: returnTime) }
     }
 
+    // MARK: Sleep timer
+
+    func setSleepTimer(_ length: SleepTimer.Length) {
+        guard book != nil else { return }
+        switch length {
+        case .minutes(let minutes): sleepTimer = SleepTimer(minutes: minutes)
+        case .endOfChapter: sleepTimer = SleepTimer(untilChapterEnd: timeToChapterEnd)
+        }
+        player.volume = 1
+        lastTick = nil
+        pausedAt = nil              // it starts counting whenever you next press play
+        stretch?.sleepTimerAt = time
+        if isPlaying { saveProgress() }
+    }
+
+    func cancelSleepTimer() {
+        sleepTimer = nil
+        player.volume = 1
+    }
+
+    /// Seconds of listening until the current chapter ends, at the current speed.
+    private var timeToChapterEnd: Double {
+        let end = knownChapters.first { $0.start > time + 1 }?.start ?? duration
+        return max(0, end - time) / Double(rate)
+    }
+
+    private func countDown() {
+        let now = currentDate()
+        // Ignore long gaps, which mean the audio wasn't really playing.
+        let passed = lastTick.map { min(max(0, now.timeIntervalSince($0)), 2) } ?? 0
+        lastTick = now
+        guard var timer = sleepTimer else { return }
+        timer.listened(for: passed)
+        sleepTimer = timer
+        player.volume = timer.volume
+        guard timer.isOver else { return }
+        pause()
+        // Go back over the part that was too quiet to hear.
+        if timer.length != .endOfChapter { seek(to: time - timer.fadeLength) }
+        sleepTimer = nil
+        saveProgress()
+        updateNowPlaying()
+    }
+
     // MARK: Scrubbing
 
     func scrub(to target: Double) { scrubTime = clamp(target) }
@@ -234,8 +307,16 @@ final class PlayerModel: ObservableObject, @unchecked Sendable {
 
     // MARK: Chapters
 
+    /// Chapters from the audio file, or from the index if the file has none.
+    var knownChapters: [Chapter] {
+        if !chapters.isEmpty { return chapters }
+        return (index?.entries ?? []).filter(\.isChapter).enumerated().map {
+            Chapter(id: $0.offset, title: $0.element.title, start: $0.element.start)
+        }
+    }
+
     func chapter(at moment: Double) -> Chapter? {
-        chapters.last { $0.start <= moment + 0.5 }
+        knownChapters.last { $0.start <= moment + 0.5 }
     }
 
     // MARK: Internals
@@ -248,6 +329,13 @@ final class PlayerModel: ObservableObject, @unchecked Sendable {
     private func seek(to target: Double) {
         let target = clamp(target)
         time = target
+        defer {
+            // A different spot means a different chapter end.
+            if var timer = sleepTimer, timer.length == .endOfChapter {
+                timer.chapterEnds(in: timeToChapterEnd)
+                sleepTimer = timer
+            }
+        }
         guard isReady else { return }
         seeksInFlight += 1
         player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
@@ -260,6 +348,8 @@ final class PlayerModel: ObservableObject, @unchecked Sendable {
         // Ignore reports of the old position while a seek is still on its way.
         guard isPlaying, isReady, seeksInFlight == 0, now.isFinite else { return }
         time = now
+        countDown()
+        guard isPlaying else { return }     // the sleep timer may just have stopped it
         if Date().timeIntervalSince(lastSave) > 10 {
             saveProgress()
             updateNowPlaying()
@@ -276,6 +366,7 @@ final class PlayerModel: ObservableObject, @unchecked Sendable {
         } else {
             stretch = Stretch(began: now, ended: now, from: time, to: time)
         }
+        if sleepTimer != nil, stretch?.sleepTimerAt == nil { stretch?.sleepTimerAt = time }
     }
 
     func saveProgress() {
@@ -327,6 +418,7 @@ final class PlayerModel: ObservableObject, @unchecked Sendable {
             guard let self else { return }
             if self.duration > 0 { self.time = self.duration }
             self.pause()
+            self.sleepTimer = nil
         })
     }
 

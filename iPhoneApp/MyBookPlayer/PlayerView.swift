@@ -7,7 +7,7 @@ struct PlayerView: View {
     @State private var sheet: Sheet?
 
     private enum Sheet: String, Identifiable {
-        case transcript, history, chapters
+        case transcript, history, contents
         var id: String { rawValue }
     }
 
@@ -39,7 +39,7 @@ struct PlayerView: View {
                 .frame(minHeight: 36)
 
                 BookBar(time: player.shownTime, duration: player.duration,
-                        marks: player.chapters.map(\.start),
+                        marks: player.knownChapters.map(\.start),
                         onDrag: { player.scrub(to: $0) }, onEnd: { player.endScrub() },
                         onStep: { player.skip($0) })
 
@@ -87,6 +87,8 @@ struct PlayerView: View {
                     Label("History", systemImage: "clock.arrow.circlepath")
                 }
                 Spacer()
+                SleepButton(timer: player.sleepTimer, hasChapters: !player.knownChapters.isEmpty, player: player)
+                Spacer()
                 Menu {
                     ForEach(PlayerModel.speeds, id: \.self) { speed in
                         Button { player.setRate(speed) } label: {
@@ -110,9 +112,9 @@ struct PlayerView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                if !player.chapters.isEmpty {
-                    Button { sheet = .chapters } label: {
-                        Label("Chapters", systemImage: "list.bullet")
+                if !player.chapters.isEmpty || player.index != nil {
+                    Button { sheet = .contents } label: {
+                        Label("Contents", systemImage: "list.bullet")
                     }
                 }
             }
@@ -127,14 +129,41 @@ struct PlayerView: View {
             case .history:
                 HistoryView(history: library.progress[book.id]?.history ?? [],
                             captions: player.captions, player: player)
-            case .chapters:
-                ChaptersView(chapters: player.chapters, player: player)
+            case .contents:
+                ContentsView(chapters: player.chapters, index: player.index,
+                             reached: library.progress[book.id]?.reached ?? 0, player: player)
             }
         }
     }
 
     private func speedName(_ speed: Float) -> String {
         String(format: "%g×", Double(speed))
+    }
+}
+
+/// Sets the sleep timer, and shows how long is left once it's running.
+private struct SleepButton: View {
+    let timer: SleepTimer?
+    let hasChapters: Bool
+    let player: PlayerModel
+
+    var body: some View {
+        Menu {
+            ForEach(SleepTimer.choices, id: \.self) { minutes in
+                Button("\(minutes) minutes") { player.setSleepTimer(.minutes(minutes)) }
+            }
+            if hasChapters {
+                Button("End of chapter") { player.setSleepTimer(.endOfChapter) }
+            }
+            if timer != nil {
+                Button("Turn off", role: .destructive) { player.cancelSleepTimer() }
+            }
+        } label: {
+            Label(timer.map { clock($0.left.rounded(.up)) } ?? "Sleep",
+                  systemImage: timer == nil ? "moon.zzz" : "moon.zzz.fill")
+                .monospacedDigit()
+        }
+        .accessibilityLabel(timer.map { "Sleep timer, \(clock($0.left.rounded(.up))) left" } ?? "Sleep timer")
     }
 }
 

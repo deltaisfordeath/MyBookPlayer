@@ -77,6 +77,7 @@ struct HistoryView: View {
             List(history) { stretch in
                 Section(stretch.began.formatted(date: .abbreviated, time: .shortened)) {
                     spot("Started", stretch.from)
+                    if let asleep = stretch.sleepTimerAt { spot("Sleep timer set", asleep) }
                     spot("Stopped", stretch.to)
                 }
             }
@@ -113,32 +114,55 @@ struct HistoryView: View {
     }
 }
 
-struct ChaptersView: View {
+/// Chapters, with the scenes found by the Mac app underneath.
+struct ContentsView: View {
     let chapters: [Chapter]
+    let index: BookIndex?
+    let reached: Double
     let player: PlayerModel
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("showAllScenes") private var showAll = false
+    @State private var here: Int?
 
     var body: some View {
+        let rows = ContentsRow.list(chapters: chapters, index: index, reached: max(reached, player.time),
+                                    showAll: showAll)
         NavigationStack {
-            List(chapters) { chapter in
-                Button {
-                    player.jump(to: chapter.start)
-                    dismiss()
-                } label: {
-                    HStack {
-                        Text(chapter.title)
-                            .foregroundStyle(Color.primary)
-                        Spacer()
-                        Text(clock(chapter.start))
-                            .monospacedDigit()
-                            .foregroundStyle(Color.secondary)
+            ScrollViewReader { scroller in
+                List(rows) { row in
+                    Button {
+                        player.play(from: row.start)
+                        dismiss()
+                    } label: {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(row.isHidden ? "Scene you haven't reached" : row.title)
+                                .font(row.isChapter ? .headline : .body)
+                                .foregroundStyle(row.isHidden ? Color.secondary : Color.primary)
+                                .padding(.leading, row.isChapter ? 0 : 16)
+                            Spacer()
+                            Text(clock(row.start))
+                                .monospacedDigit()
+                                .foregroundStyle(Color.secondary)
+                        }
+                    }
+                    .listRowBackground(row.id == here ? Color.accentColor.opacity(0.15) : nil)
+                }
+                .onAppear {
+                    here = rows.last { $0.start <= player.time + 0.5 }?.id
+                    DispatchQueue.main.async {
+                        if let here { scroller.scrollTo(here, anchor: .center) }
                     }
                 }
             }
-            .navigationTitle("Chapters")
+            .navigationTitle("Contents")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+                ToolbarItem(placement: .primaryAction) {
+                    if index != nil {
+                        Button(showAll ? "Hide Spoilers" : "Show All") { showAll.toggle() }
+                    }
+                }
             }
         }
     }

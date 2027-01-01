@@ -28,6 +28,24 @@ class BookError(Exception):
     pass
 
 
+APP_MODE = False    # set by --json, when the Mac app is running this
+
+
+def tell(event, text, same_line=False, **data):
+    """Progress for a person in Terminal, or as one JSON object per line for the Mac app."""
+    if APP_MODE:
+        print(json.dumps({"event": event, "text": text.strip(), **data}), flush=True)
+    elif same_line:
+        print(f"\r  {text}    ", end="", flush=True)
+    else:
+        print(f"  {text}", flush=True)
+
+
+def end_line():
+    if not APP_MODE:
+        print()
+
+
 def ffmpeg_path():
     import imageio_ffmpeg
     return imageio_ffmpeg.get_ffmpeg_exe()
@@ -98,7 +116,7 @@ def build_audio(ffmpeg, tracks, title, work, dest):
     """Writes one .m4b holding every track, with a chapter per track."""
     partial = dest.with_name(dest.name + ".partial")
     if len(tracks) == 1 and tracks[0].suffix.lower() in COPY_AS_IS:
-        print("  Copying audio...")
+        tell("stage", "Copying audio...")
         shutil.copyfile(tracks[0], partial)
         partial.replace(dest)
         return
@@ -111,7 +129,7 @@ def build_audio(ffmpeg, tracks, title, work, dest):
     chapters, samples = [], 0
     try:
         for number, track in enumerate(tracks, 1):
-            print(f"\r  Preparing audio: track {number} of {len(tracks)}   ", end="", flush=True)
+            tell("stage", f"Preparing audio: track {number} of {len(tracks)}", same_line=True)
             start, source = samples, decoder(ffmpeg, track, ENCODE_RATE)
             while block := source.stdout.read(1 << 20):
                 encoder.stdin.write(block)
@@ -125,7 +143,7 @@ def build_audio(ffmpeg, tracks, title, work, dest):
     finally:
         if encoder.poll() is None:
             encoder.kill()
-    print()
+    end_line()
 
     command = [ffmpeg, "-v", "error", "-y", "-i", str(raw)]
     if len(tracks) == 1:
@@ -204,8 +222,8 @@ def make_captions(ffmpeg, audio, state, state_file, model, language, transcribe=
     done = state["samples_done"]            # lets an interrupted book pick up where it stopped
     captions = state["captions"]
     if done:
-        print(f"  Picking up at {clock(done / SPEECH_RATE)}")
-    print("  Making captions...", flush=True)
+        tell("stage", f"Picking up at {clock(done / SPEECH_RATE)}")
+    tell("captions", "Making captions...", done=done / SPEECH_RATE, total=total)
     began, first = time.time(), done
 
     source = decoder(ffmpeg, audio, SPEECH_RATE)
@@ -242,14 +260,14 @@ def make_captions(ffmpeg, audio, state, state_file, model, language, transcribe=
             position = done / SPEECH_RATE
             speed = (done - first) / SPEECH_RATE / max(time.time() - began, 0.001)
             left = max(0.0, total - position) / speed
-            print(f"\r  {clock(position)} of {clock(total)}  ({speed:.0f}x real time, "
-                  f"about {clock(left)} left)    ", end="", flush=True)
+            tell("captions", f"{clock(position)} of {clock(total)}  ({speed:.0f}x real time, "
+                 f"about {clock(left)} left)", same_line=True, done=position, total=total, left=left)
             if finished and not buffer:
                 break
     finally:
         source.stdout.close()
         source.wait()
-    print()
+    end_line()
     if done == 0:
         raise BookError("No audio could be read from this file. It may be copy-protected.")
     if not captions:
@@ -289,14 +307,16 @@ def claim_name(out, base, sig):
         number += 1
 
 
-def process(source, out, model, language, redo=False, transcribe=whisper):
+def process(source, out, model, language, redo=False, transcribe=whisper, tracks=None, name=None):
+    """`tracks` joins several loose files into one book; otherwise they're found from `source`."""
     ffmpeg = ffmpeg_path()
-    tracks = find_tracks(source)
+    tracks = tracks or find_tracks(source)
     sig = signature(tracks)
-    base = clean_name(source.name if source.is_dir() else source.stem)
+    base = clean_name(name or (source.name if source.is_dir() else source.stem))
     name, state_file = claim_name(out, base, sig)
     audio, srt = out / f"{name}.m4b", out / f"{name}.srt"
-    print(f"\n{name}")
+    if not APP_MODE:
+        print(f"\n{name}")
     state_file.parent.mkdir(parents=True, exist_ok=True)
 
     fresh = {"source": sig, "model": model, "samples_done": 0, "captions": [], "complete": False}
@@ -304,7 +324,7 @@ def process(source, out, model, language, redo=False, transcribe=whisper):
     if redo or state["model"] != model:
         state = fresh
     if state["complete"] and audio.exists() and srt.exists():
-        print("  Already done. Add --redo to make it again.")
+        tell("done", "Already done. Add --redo to make it again.", audio=str(audio), captions=str(srt))
         return audio, srt
     if not audio.exists():
         state = fresh
@@ -315,7 +335,7 @@ def process(source, out, model, language, redo=False, transcribe=whisper):
     write_srt(state["captions"], srt)
     state["complete"] = True
     save_json(state_file, state)
-    print(f"  Done: {len(state['captions']):,} captions")
+    tell("done", f"Done: {len(state['captions']):,} captions", audio=str(audio), captions=str(srt))
     return audio, srt
 
 
@@ -326,25 +346,38 @@ def main():
     parser.add_argument("--language", default="en", help="language code, such as en, es or fr (default: en)")
     parser.add_argument("--out", type=Path, default=Path.home() / "My Place Books")
     parser.add_argument("--redo", action="store_true", help="start the captions again from scratch")
+    parser.add_argument("--join", metavar="NAME", help="treat all the files given as one book with this name")
+    parser.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    global APP_MODE
+    APP_MODE = args.json
     if args.fast and args.language != "en":
         parser.error("--fast only works for English")
     out = args.out.expanduser()
     out.mkdir(parents=True, exist_ok=True)
 
+    books = [book.expanduser().resolve() for book in args.books]
+    jobs = [(book, None, None) for book in books]
     failed = 0
     try:
-        for book in args.books:
+        if args.join:
+            tracks = sorted((track for book in books for track in find_tracks(book)), key=natural_key)
+            jobs = [(books[0], tracks, args.join)]
+        for source, tracks, name in jobs:
             try:
-                process(book.expanduser().resolve(), out, MODELS["fast" if args.fast else "best"],
-                        args.language, args.redo)
+                process(source, out, MODELS["fast" if args.fast else "best"],
+                        args.language, args.redo, tracks=tracks, name=name)
             except BookError as error:
                 failed += 1
-                print(f"\n  Problem: {error}")
+                end_line()
+                tell("error", str(error) if APP_MODE else f"Problem: {error}")
+    except BookError as error:      # from sorting out the tracks to join
+        tell("error", str(error) if APP_MODE else f"Problem: {error}")
+        sys.exit(1)
     except KeyboardInterrupt:
         print("\n\nStopped. Run the same command again to carry on from here.")
         sys.exit(130)
-    if failed < len(args.books):
+    if failed < len(jobs) and not APP_MODE:
         print(f"\nYour files are in: {out}")
         if sys.platform == "darwin":
             subprocess.run(["open", str(out)])
