@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MyBookPlayer Test</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-title" content="MyBookPlayer Test">
+<meta name="theme-color" content="#183a5c">
+<style>
+  :root { color-scheme: light dark; --bg:#f4f6f8; --card:#fff; --ink:#14212e; --soft:#56677a; --line:#d5dce3; --main:#1f5c94; --on:#fff; --warn:#8a4b00; --warnbg:#fff1dc; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0e161e; --card:#18232e; --ink:#eaf0f5; --soft:#9db0c1; --line:#2c3a48; --main:#7db8ec; --on:#0e161e; --warn:#ffc98a; --warnbg:#3a2a14; } }
+  * { box-sizing:border-box }
+  [hidden] { display:none !important }
+  body { margin:0; background:var(--bg); color:var(--ink); font:17px/1.45 -apple-system, system-ui, sans-serif;
+         padding:calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 24px); }
+  main { max-width:520px; margin:auto; display:grid; gap:16px; grid-template-columns:minmax(0,1fr) }
+  h1 { font-size:26px; margin:0 } h2 { font-size:18px; margin:0 0 8px } p { margin:0 }
+  section { background:var(--card); border-radius:14px; padding:16px }
+  .soft { color:var(--soft); font-size:15px } .warn { background:var(--warnbg); color:var(--warn) }
+  #title { font-weight:600; overflow-wrap:anywhere }
+  button, .pick { font:inherit; font-weight:600; border:0; border-radius:12px; min-height:48px; padding:0 18px; background:var(--main); color:var(--on);
+           display:inline-flex; align-items:center; justify-content:center; cursor:pointer }
+  button.plain, .pick.plain { background:transparent; color:var(--main); border:1px solid var(--line) }
+  button:focus-visible, .pick:focus-within, input:focus-visible { outline:3px solid var(--main); outline-offset:2px }
+  .row { display:flex; gap:10px; justify-content:center; margin-top:14px } .row button { flex:1; padding:0 8px }
+  input[type=range] { width:100%; height:44px; margin:6px 0 0; accent-color:var(--main) }
+  input[type=file] { position:absolute; width:1px; height:1px; opacity:0 }
+  .times { display:flex; justify-content:space-between; font-variant-numeric:tabular-nums }
+  dl { display:grid; grid-template-columns:1fr auto; gap:6px 12px; margin:0 } dd { margin:0; text-align:right; font-weight:700; font-variant-numeric:tabular-nums }
+  ol { margin:0; padding-left:22px } li { margin:6px 0 }
+  #log { list-style:none; padding:0; font-size:14px; max-height:260px; overflow:auto } #log li { border-top:1px solid var(--line); padding:6px 0; margin:0 }
+  #log time { color:var(--soft); margin-right:8px; font-variant-numeric:tabular-nums }
+</style>
+</head>
+<body>
+<main>
+  <h1>MyBookPlayer test player</h1>
+
+  <section id="install" class="warn" hidden>
+    <h2>Add this to your Home Screen first</h2>
+    <p>In Safari, tap Share, then Add to Home Screen. Open it from the new icon, and add your audiobook there. Books added here in Safari won't carry over.</p>
+  </section>
+
+  <section>
+    <p id="title">No audiobook yet</p>
+    <p id="status" class="soft" role="status"></p>
+    <div id="controls" hidden>
+      <input id="bar" type="range" min="0" max="1" step="1" value="0" aria-label="Place in book">
+      <div class="times soft"><span id="now">0:00</span><span id="left">0:00</span></div>
+      <div class="row">
+        <button class="plain" id="back" aria-label="Back 15 seconds">−15 s</button>
+        <button id="play">Play</button>
+        <button class="plain" id="fwd" aria-label="Forward 30 seconds">+30 s</button>
+      </div>
+    </div>
+    <div class="row"><label class="pick" id="pick">Choose an audio file<input id="file" type="file"></label></div>
+  </section>
+
+  <section>
+    <h2>Results</h2>
+    <dl>
+      <dt>Lock-screen plays that worked</dt><dd id="r-ok">0</dd>
+      <dt>Lock-screen plays that failed</dt><dd id="r-bad">0</dd>
+      <dt>Longest pause resumed while locked</dt><dd id="r-long">–</dd>
+      <dt>Times iOS stopped the audio</dt><dd id="r-stop">0</dd>
+    </dl>
+    <div class="row"><button class="plain" id="copy">Copy results</button><button class="plain" id="clear">Clear results</button></div>
+  </section>
+
+  <section>
+    <h2>What to try</h2>
+    <ol>
+      <li>Play, lock the phone, and listen for 10 minutes.</li>
+      <li>Pause from the lock screen. Wait 2 minutes, then press play there. Repeat with 10 minutes, then an hour.</li>
+      <li>Get a text or a call while it's playing.</li>
+      <li>Pause and resume with your headphones or in the car.</li>
+      <li>Turn on Airplane Mode, close the app fully and open it again.</li>
+    </ol>
+    <p class="soft" style="margin-top:8px">If a lock-screen play does nothing, open the app. It usually shows up here as a failure then.</p>
+  </section>
+
+  <section><h2>Log</h2><ul id="log"></ul></section>
+</main>
+<audio id="audio" preload="auto"></audio>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id), audio = $("audio");
+const clock = s => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${x}` : `${m}:${x}`; };
+const span = ms => ms < 60000 ? `${Math.round(ms / 1000)} s` : ms < 3600000 ? `${Math.round(ms / 60000)} min` : `${(ms / 3600000).toFixed(1)} h`;
+const load = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
+const save = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch {} };
+
+// ---------- results ----------
+const blank = () => ({ ok: 0, bad: 0, long: 0, stops: 0, log: [] });
+let results = load("results", blank());
+function note(text) {
+  results.log.unshift({ at: Date.now(), text });
+  results.log.length = Math.min(results.log.length, 200);
+  save("results", results); showResults();
+}
+function showResults() {
+  $("r-ok").textContent = results.ok; $("r-bad").textContent = results.bad; $("r-stop").textContent = results.stops;
+  $("r-long").textContent = results.long ? span(results.long) : "–";
+  $("log").replaceChildren(...results.log.slice(0, 60).map(entry => {
+    const li = document.createElement("li"), t = document.createElement("time");
+    t.textContent = new Date(entry.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
+    li.append(t, entry.text); return li; }));
+}
+
+// ---------- saved book (the file itself is kept in IndexedDB) ----------
+function db() {
+  return new Promise((done, fail) => {
+    const open = indexedDB.open("my-place-test", 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("book");
+    open.onsuccess = () => done(open.result); open.onerror = () => fail(open.error);
+  });
+}
+async function bookStore(mode, action) {
+  const base = await db();
+  try {
+    return await new Promise((done, fail) => {
+      const tx = base.transaction("book", mode), request = action(tx.objectStore("book"));
+      tx.oncomplete = () => done(request.result); tx.onabort = tx.onerror = () => fail(tx.error || request.error);
+    });
+  } finally { base.close(); }
+}
+
+// ---------- playing ----------
+let url, wantPlaying = false, pausedAt = load("pausedAt", 0), lastSave = 0, dragging = false, ready = false;
+const savePlace = () => { if (ready) { lastSave = Date.now(); save("place", audio.currentTime); } };
+
+function openBook(file) {
+  ready = false;
+  if (url) URL.revokeObjectURL(url);
+  // iPhones don't always recognise .m4b, so label it as the MP4 audio it really is.
+  const isMp4 = /\.(m4b|m4a|mp4)$/i.test(file.name);
+  url = URL.createObjectURL(isMp4 ? file.slice(0, file.size, "audio/mp4") : file);
+  audio.src = url; audio.load();
+  $("title").textContent = file.name.replace(/\.[^.]+$/, "");
+  $("pick").firstChild.data = "Choose a different file"; $("pick").classList.add("plain");
+}
+audio.addEventListener("loadedmetadata", () => {
+  audio.currentTime = Math.min(load("place", 0), audio.duration || 0);
+  ready = true; $("bar").max = Math.floor(audio.duration); $("controls").hidden = false; $("status").textContent = ""; draw();
+});
+audio.addEventListener("error", () => { if (audio.src) { $("status").textContent = "This file couldn't be played. Try an .m4b, .m4a or .mp3 without copy protection."; note(`Audio error ${audio.error?.code ?? ""}`); } });
+
+async function start(from) {
+  const hidden = document.visibilityState === "hidden", waited = pausedAt ? Date.now() - pausedAt : 0, after = waited ? ` after ${span(waited)} paused` : "";
+  wantPlaying = true;
+  try {
+    await audio.play();
+    if (from === "lock") {
+      if (hidden) { results.ok++; results.long = Math.max(results.long, waited); note(`Lock-screen play worked${after}`); }
+      else { results.bad++; note(`Lock-screen play${after} only arrived once the app was open`); }
+    }
+  } catch (error) {
+    wantPlaying = false;
+    if (from === "lock") results.bad++;
+    note(`${from === "lock" ? "Lock-screen play" : "Play"} failed${after}: ${error.name}`);
+    draw();
+  }
+}
+function stop() { wantPlaying = false; audio.pause(); }
+function move(to) { audio.currentTime = Math.min(Math.max(0, to), audio.duration || 0); savePlace(); draw(); }
+
+audio.addEventListener("playing", () => { pausedAt = 0; save("pausedAt", 0); lockScreen(); draw(); });
+audio.addEventListener("pause", () => {
+  pausedAt = Date.now(); save("pausedAt", pausedAt); savePlace();
+  if (wantPlaying && !audio.ended) { results.stops++; note(`iOS stopped the audio (${document.visibilityState === "hidden" ? "phone locked or app in background" : "app open"})`); }
+  wantPlaying = false; draw(); lockPosition();
+});
+audio.addEventListener("seeked", lockPosition);
+audio.addEventListener("timeupdate", () => { if (Date.now() - lastSave > 5000) savePlace(); draw(); });
+document.addEventListener("visibilitychange", () => { savePlace(); if (document.visibilityState === "visible") draw(); });
+
+// ---------- lock screen ----------
+function lockScreen() {
+  const media = navigator.mediaSession;
+  if (!media) return;
+  media.metadata = new MediaMetadata({ title: $("title").textContent, artist: "MyBookPlayer test", artwork: [{ src: "icon-512.png", sizes: "512x512", type: "image/png" }] });
+  const actions = { play: () => start("lock"), pause: stop, seekbackward: () => move(audio.currentTime - 15), seekforward: () => move(audio.currentTime + 30), seekto: e => move(e.seekTime) };
+  // Set again on every play: iOS can forget these.
+  for (const [name, action] of Object.entries(actions)) { try { media.setActionHandler(name, action); } catch {} }
+  lockPosition();
+}
+function lockPosition() {
+  const media = navigator.mediaSession;
+  if (!media || !ready || !isFinite(audio.duration)) return;
+  media.playbackState = audio.paused ? "paused" : "playing";
+  try { media.setPositionState({ duration: audio.duration, position: Math.min(audio.currentTime, audio.duration), playbackRate: audio.playbackRate }); } catch {}
+}
+
+// ---------- screen ----------
+function draw() {
+  const at = dragging ? Number($("bar").value) : audio.currentTime;
+  if (!dragging) $("bar").value = Math.floor(at);
+  $("bar").setAttribute("aria-valuetext", clock(at));
+  $("now").textContent = clock(at); $("left").textContent = "-" + clock((audio.duration || 0) - at);
+  $("play").textContent = audio.paused ? "Play" : "Pause";
+}
+$("play").onclick = () => audio.paused ? start("app") : stop();
+$("back").onclick = () => move(audio.currentTime - 15);
+$("fwd").onclick = () => move(audio.currentTime + 30);
+$("bar").oninput = () => { dragging = true; draw(); };
+$("bar").onchange = () => { dragging = false; move(Number($("bar").value)); };
+$("file").onchange = async event => {
+  const file = event.target.files[0]; event.target.value = "";
+  if (!file) return;
+  stop(); $("status").textContent = "Saving to this phone…";
+  try {
+    await navigator.storage?.persist?.().catch(() => false);
+    await bookStore("readwrite", store => store.put(file, "current"));
+    save("place", 0); pausedAt = 0; save("pausedAt", 0);
+    openBook(file); note(`Saved ${file.name} (${Math.round(file.size / 1e6)} MB)`);
+  } catch (error) { $("status").textContent = `Couldn't save this file (${error.name}). Check the phone's free space.`; note(`Save failed: ${error.name}`); }
+};
+$("copy").onclick = async () => {
+  const text = [`Worked: ${results.ok}, failed: ${results.bad}, longest: ${results.long ? span(results.long) : "none"}, stopped by iOS: ${results.stops}`, navigator.userAgent,
+    ...results.log.map(e => `${new Date(e.at).toLocaleString()}  ${e.text}`)].join("\n");
+  try { await navigator.clipboard.writeText(text); $("copy").textContent = "Copied"; } catch { $("copy").textContent = "Couldn't copy"; }
+  setTimeout(() => $("copy").textContent = "Copy results", 2000);
+};
+$("clear").onclick = () => { results = blank(); save("results", results); showResults(); };
+
+// ---------- opening ----------
+(async () => {
+  showResults();
+  $("install").hidden = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+  try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch {}     // ignore the silent switch
+  navigator.serviceWorker?.register("sw.js").catch(error => note(`Offline setup failed: ${error.name}`));
+  try {
+    const file = await bookStore("readonly", store => store.get("current"));
+    if (file) openBook(file);
+    note(`Opened ${navigator.onLine ? "online" : "offline"}${file ? ", book found" : ""}`);
+  } catch (error) { note(`Couldn't read the saved book: ${error.name}`); }
+})();
+</script>
+</body>
+</html>

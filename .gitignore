@@ -1,0 +1,24 @@
+# macOS
+.DS_Store
+
+# Xcode: personal settings and build output
+xcuserdata/
+DerivedData/
+build/
+*.ipa
+*.dSYM.zip
+
+# Python
+__pycache__/
+
+# Audiobooks and captions: large, and not ours to publish
+*.m4b
+*.m4a
+*.mp3
+*.aac
+*.flac
+*.ogg
+*.opus
+*.wav
+*.srt
+*.vtt

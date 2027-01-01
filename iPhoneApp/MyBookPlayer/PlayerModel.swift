@@ -1,0 +1,365 @@
+import AVFoundation
+import Combine
+import Foundation
+import MediaPlayer
+
+struct Chapter: Identifiable, Equatable {
+    let id: Int
+    let title: String
+    let start: Double
+}
+
+/// Plays one book at a time. Everything here runs on the main thread,
+/// which is why it's safe to mark as @unchecked Sendable.
+final class PlayerModel: ObservableObject, @unchecked Sendable {
+    @Published private(set) var book: Book?
+    @Published private(set) var captions: Captions?
+    @Published private(set) var chapters: [Chapter] = []
+    @Published private(set) var isPlaying = false
+    @Published private(set) var time = 0.0
+    @Published private(set) var duration = 0.0
+    @Published private(set) var rate: Float = 1
+    @Published private(set) var problem: String?
+    /// Where your finger is while scrubbing. The audio only moves when you let go.
+    @Published private(set) var scrubTime: Double?
+    /// Where you were before the last big jump.
+    @Published private(set) var returnTime: Double?
+
+    var shownTime: Double { scrubTime ?? time }
+
+    static let speeds: [Float] = [0.8, 1, 1.1, 1.2, 1.25, 1.3, 1.5, 1.75, 2, 2.5]
+
+    private let library: Library
+    private let player = AVPlayer()
+    private var seeksInFlight = 0
+    private var isReady = false             // AVPlayer can't seek until the file is open
+    private var statusWatch: NSKeyValueObservation?
+    private var stretch: Stretch?
+    private var lastSave = Date.distantPast
+    private var observers: [Any] = []
+    private var resumeAfterInterruption = false
+
+    init(library: Library) {
+        self.library = library
+        player.actionAtItemEnd = .pause
+        let tick = CMTime(seconds: 0.25, preferredTimescale: 600)
+        observers.append(player.addPeriodicTimeObserver(forInterval: tick, queue: .main) { [weak self] now in
+            self?.tick(now.seconds)
+        })
+        watchSystem()
+        setUpRemoteControls()
+    }
+
+    // MARK: Opening a book
+
+    func open(_ book: Book) {
+        if self.book == book { return }
+        pause()
+        self.book = book
+        let saved = library.progress[book.id] ?? Progress()
+        time = saved.position
+        duration = saved.duration
+        rate = saved.rate
+        captions = nil
+        chapters = []
+        scrubTime = nil
+        returnTime = nil
+        problem = nil
+
+        // Precise timing matters: MP3s can otherwise drift away from their captions.
+        let asset = AVURLAsset(url: book.audio, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        let item = AVPlayerItem(asset: asset)
+        item.audioTimePitchAlgorithm = .timeDomain      // keeps voices natural at other speeds
+        isReady = false
+        player.replaceCurrentItem(with: item)
+        player.defaultRate = rate
+        statusWatch = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
+            DispatchQueue.main.async { self?.statusChanged(item) }
+        }
+
+        loadCaptions(for: book)
+        loadDetails(of: asset, for: book)
+    }
+
+    private func statusChanged(_ item: AVPlayerItem) {
+        guard item === player.currentItem else { return }
+        if item.status == .readyToPlay, !isReady {
+            isReady = true
+            seek(to: time)                      // the saved place, or wherever you moved to meanwhile
+            if isPlaying { player.play() }
+        } else if item.status == .failed {
+            problem = "This file couldn't be played. \(item.error?.localizedDescription ?? "")"
+            pause()
+        }
+    }
+
+    private func loadCaptions(for book: Book) {
+        guard let url = book.captions else { return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            guard let data = try? Data(contentsOf: url) else { return }
+            let text = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
+            let loaded = Captions(fileText: text)
+            DispatchQueue.main.async {
+                if self.book == book { self.captions = loaded.cues.isEmpty ? nil : loaded }
+            }
+        }
+    }
+
+    private func loadDetails(of asset: AVURLAsset, for book: Book) {
+        Task {
+            var length = 0.0
+            var failure: String?
+            var found: [Chapter] = []
+            do {
+                length = try await asset.load(.duration).seconds
+                let languages = Locale.preferredLanguages + ["en", "und"]
+                let groups = (try? await asset.loadChapterMetadataGroups(
+                    bestMatchingPreferredLanguages: languages)) ?? []
+                for (number, group) in groups.enumerated() {
+                    let titles = AVMetadataItem.metadataItems(from: group.items,
+                                                              filteredByIdentifier: .commonIdentifierTitle)
+                    var title: String?
+                    if let first = titles.first { title = try? await first.load(.stringValue) }
+                    found.append(Chapter(id: number, title: title ?? "Chapter \(number + 1)",
+                                         start: group.timeRange.start.seconds))
+                }
+            } catch {
+                failure = "This file couldn't be opened. \(error.localizedDescription)"
+            }
+            let (finalLength, finalFailure, finalChapters) = (length, failure, found)
+            DispatchQueue.main.async {
+                guard self.book == book else { return }
+                self.problem = finalFailure
+                self.chapters = finalChapters
+                if finalLength.isFinite, finalLength > 0 {
+                    self.duration = finalLength
+                    self.library.update(book.id) { $0.duration = finalLength }
+                }
+                self.updateNowPlaying()
+            }
+        }
+    }
+
+    /// Call before deleting a book's files.
+    func close(_ book: Book) {
+        guard self.book == book else { return }
+        pause()
+        player.replaceCurrentItem(with: nil)
+        self.book = nil
+        captions = nil
+        chapters = []
+        time = 0
+        duration = 0
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    }
+
+    // MARK: Playing
+
+    func toggle() { isPlaying ? pause() : play() }
+
+    func play() {
+        guard book != nil, !isPlaying else { return }
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.playback, mode: .spokenAudio)
+            try session.setActive(true)
+        } catch {
+            problem = "Couldn't start audio. \(error.localizedDescription)"
+            return
+        }
+        if duration > 0, time >= duration - 1 { seek(to: 0) }
+        if isReady { player.play() }        // plays at defaultRate
+        isPlaying = true
+        beginStretch()
+        updateNowPlaying()
+    }
+
+    func pause() {
+        guard isPlaying else { return }
+        player.pause()
+        isPlaying = false
+        saveProgress()
+        updateNowPlaying()
+    }
+
+    func setRate(_ newRate: Float) {
+        rate = newRate
+        player.defaultRate = newRate
+        if isPlaying, isReady { player.rate = newRate }
+        if let book { library.update(book.id) { $0.rate = newRate } }
+        updateNowPlaying()
+    }
+
+    /// Small skips. These count as the same stretch of listening.
+    func skip(_ seconds: Double) {
+        seek(to: time + seconds)
+        saveProgress()
+        updateNowPlaying()
+    }
+
+    /// Big moves. These are remembered, so you can always get back.
+    func jump(to target: Double) {
+        guard book != nil else { return }
+        let before = time
+        saveProgress()
+        stretch = nil
+        seek(to: target)
+        if abs(before - time) > 10 { returnTime = before }
+        if isPlaying { beginStretch() }
+        saveProgress()
+        updateNowPlaying()
+    }
+
+    /// Tapping a line of text goes there and starts reading.
+    func play(from target: Double) {
+        jump(to: target)
+        play()
+    }
+
+    func goBack() {
+        if let returnTime { jump(to: returnTime) }
+    }
+
+    // MARK: Scrubbing
+
+    func scrub(to target: Double) { scrubTime = clamp(target) }
+
+    func endScrub() {
+        guard let target = scrubTime else { return }
+        jump(to: target)
+        scrubTime = nil
+    }
+
+    func cancelScrub() { scrubTime = nil }
+
+    // MARK: Chapters
+
+    func chapter(at moment: Double) -> Chapter? {
+        chapters.last { $0.start <= moment + 0.5 }
+    }
+
+    // MARK: Internals
+
+    private func clamp(_ target: Double) -> Double {
+        let end = duration > 0 ? duration : Double.greatestFiniteMagnitude
+        return min(max(0, target), end)
+    }
+
+    private func seek(to target: Double) {
+        let target = clamp(target)
+        time = target
+        guard isReady else { return }
+        seeksInFlight += 1
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
+                    toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            DispatchQueue.main.async { self?.seeksInFlight -= 1 }
+        }
+    }
+
+    private func tick(_ now: Double) {
+        // Ignore reports of the old position while a seek is still on its way.
+        guard isPlaying, isReady, seeksInFlight == 0, now.isFinite else { return }
+        time = now
+        if Date().timeIntervalSince(lastSave) > 10 {
+            saveProgress()
+            updateNowPlaying()
+        }
+    }
+
+    private func beginStretch() {
+        guard let book else { return }
+        let now = Date()
+        // Pausing briefly and carrying on is still the same stretch.
+        if let last = library.progress[book.id]?.history.first,
+           abs(last.to - time) < 5, now.timeIntervalSince(last.ended) < 15 * 60 {
+            stretch = last
+        } else {
+            stretch = Stretch(began: now, ended: now, from: time, to: time)
+        }
+    }
+
+    func saveProgress() {
+        guard let book else { return }
+        lastSave = Date()
+        if var current = stretch {
+            current.to = time
+            current.ended = Date()
+            stretch = current
+        }
+        let position = time, current = stretch
+        library.update(book.id) { saved in
+            saved.position = position
+            // Leave out stretches too short to be real listening.
+            if let current, current.to - current.from > 20 || saved.history.contains(where: { $0.id == current.id }) {
+                saved.history.removeAll { $0.id == current.id }
+                saved.history.insert(current, at: 0)
+                if saved.history.count > 100 { saved.history.removeLast(saved.history.count - 100) }
+            }
+        }
+        if !isPlaying { stretch = nil }
+    }
+
+    private func watchSystem() {
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification,
+                                            object: nil, queue: .main) { [weak self] note in
+            guard let self,
+                  let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            if type == .began {
+                self.resumeAfterInterruption = self.isPlaying
+                self.pause()
+            } else {
+                let options = AVAudioSession.InterruptionOptions(
+                    rawValue: note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
+                if self.resumeAfterInterruption, options.contains(.shouldResume) { self.play() }
+                self.resumeAfterInterruption = false
+            }
+        })
+        observers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification,
+                                            object: nil, queue: .main) { [weak self] note in
+            // Headphones unplugged or AirPods taken out.
+            let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt ?? 0
+            if AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable { self?.pause() }
+        })
+        observers.append(center.addObserver(forName: Notification.Name.AVPlayerItemDidPlayToEndTime,
+                                            object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            if self.duration > 0 { self.time = self.duration }
+            self.pause()
+        })
+    }
+
+    private func setUpRemoteControls() {
+        let remote = MPRemoteCommandCenter.shared()
+        func handle(_ command: MPRemoteCommand, _ action: @escaping (PlayerModel, MPRemoteCommandEvent) -> Void) {
+            command.addTarget { [weak self] event in
+                DispatchQueue.main.async { if let self { action(self, event) } }
+                return .success
+            }
+        }
+        handle(remote.playCommand) { model, _ in model.play() }
+        handle(remote.pauseCommand) { model, _ in model.pause() }
+        handle(remote.togglePlayPauseCommand) { model, _ in model.toggle() }
+        remote.skipBackwardCommand.preferredIntervals = [15]
+        handle(remote.skipBackwardCommand) { model, _ in model.skip(-15) }
+        remote.skipForwardCommand.preferredIntervals = [30]
+        handle(remote.skipForwardCommand) { model, _ in model.skip(30) }
+        handle(remote.changePlaybackPositionCommand) { model, event in
+            if let event = event as? MPChangePlaybackPositionCommandEvent { model.jump(to: event.positionTime) }
+        }
+    }
+
+    private func updateNowPlaying() {
+        guard let book else { return }
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: book.title,
+            MPMediaItemPropertyPlaybackDuration: duration,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: time,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(rate) : 0.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: Double(rate),
+        ]
+        if let chapter = chapter(at: time) { info[MPMediaItemPropertyArtist] = chapter.title }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+}
